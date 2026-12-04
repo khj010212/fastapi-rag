@@ -30,3 +30,7 @@ LLM_NUM_CTX = int(os.getenv("LLM_NUM_CTX", "4096"))
 MAX_CONTEXT_CHARS = int(os.getenv("MAX_CONTEXT_CHARS", "4000"))
 # 1위 거리가 이 값보다 크면 LLM을 부르지 않고 "모른다"고 답한다. 0이면 기능 끔
 MAX_DISTANCE = float(os.getenv("MAX_DISTANCE", "0"))
+
+# 질문 다시 쓰기 (실험): 1이면 LLM이 질문을 문서 용어 중심의 검색어로 바꾼 뒤, 원래 질문과 함께 검색한다
+QUERY_REWRITE = os.getenv("QUERY_REWRITE", "0") == "1"
+REWRITE_MODEL = os.getenv("REWRITE_MODEL", LLM_MODEL)

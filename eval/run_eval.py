@@ -18,6 +18,7 @@ import json
 import platform
 import statistics
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -26,7 +27,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import config  # noqa: E402
 from generate import ask, is_refusal  # noqa: E402
-from retrieve import _get_collection, retrieve  # noqa: E402
+from retrieve import _get_collection, retrieve, rewrite_query  # noqa: E402
 
 EVAL_CSV = ROOT / "data" / "eval" / "eval.csv"
 OUT_DIR = ROOT / "eval" / "results"
@@ -122,6 +123,13 @@ def main():
                           for c in chunks],
             "top1_distance": chunks[0]["distance"] if chunks else None,
         }
+        if config.QUERY_REWRITE:
+            rewrite_query.cache_clear()  # 다시 쓰는 시간까지 재려고 캐시를 비운다
+            t0 = time.perf_counter()
+            res["rewrite"] = rewrite_query(q)
+            res["rewrite_ms"] = round((time.perf_counter() - t0) * 1000)
+        else:
+            res["rewrite"], res["rewrite_ms"] = "", 0
         if not is_neg:
             res["retrieval"] = retrieval_scores(gold, chunks, ks)
 
@@ -189,9 +197,9 @@ def summarize(results, ks, generate, repeat, args):
         for t in sorted({r["type"] for r in pos}):
             grp = [r for r in pos if r["type"] == t]
             s["answer_by_type"][t] = {"n": len(grp), **per_run(grp, "correct")}
-        lat = [x["retrieval_ms"] + x["generation_ms"] for r in results for x in r["runs"]]
+        lat = [x["retrieval_ms"] + x["generation_ms"] + r.get("rewrite_ms", 0) for r in results for x in r["runs"]]
         gen = [x["generation_ms"] for r in results for x in r["runs"]]
-        ret = [x["retrieval_ms"] for r in results for x in r["runs"]]
+        ret = [x["retrieval_ms"] + r.get("rewrite_ms", 0) for r in results for x in r["runs"]]
         s["latency_ms"] = {
             "retrieval_median": statistics.median(ret), "generation_median": statistics.median(gen),
             "total_median": statistics.median(lat), "total_p95": percentile(lat, 0.95),
@@ -205,7 +213,7 @@ def markdown(s, args, generate, repeat):
         "컴퓨터": f"{platform.system()} {platform.release()} / Python {platform.python_version()}",
         "LLM": config.LLM_MODEL, "임베딩": config.EMBED_MODEL,
         "청크 최대/최소": f"{config.CHUNK_MAX} / {config.CHUNK_MIN}자", "저장된 청크": _get_collection().count(),
-        "TOP_K": config.TOP_K, "MAX_DISTANCE": config.MAX_DISTANCE,
+        "TOP_K": config.TOP_K, "질문 다시 쓰기": "켜짐" if config.QUERY_REWRITE else "꺼짐", "MAX_DISTANCE": config.MAX_DISTANCE,
         "질문 수": f"{s['n_total']}개 (답 있음 {s['n_answerable']}, 문서에 없음 {s['n_negative']})",
         "답변 반복": f"{repeat}회" if generate else "답변 생성 안 함",
     }
@@ -266,7 +274,7 @@ def save(results, s, label, generate):
     with Path(f"{base}.csv").open("w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["id", "유형", "질문", "정답문서", "정답문서_순위", "상위검색결과", "1위거리",
-                    "상위헤더", "답변", "거절", "핵심단어통과", "컨텍스트에단어", "통과", "검색ms", "생성ms"])
+                    "상위헤더", "재작성질문", "답변", "거절", "핵심단어통과", "컨텍스트에단어", "통과", "검색ms", "생성ms"])
         for r in results:
             ret = " | ".join(f"{x['source']}({x['distance']})" for x in r["retrieved"])
             rank = "" if r["is_neg"] else (r["retrieval"]["first_rank"] or "못 찾음")
@@ -275,7 +283,7 @@ def save(results, s, label, generate):
             for x in runs:
                 w.writerow([r["id"], r["type"], r["question"], "; ".join(r["gold"]), rank, ret,
                             round(r["top1_distance"], 4) if r["top1_distance"] is not None else "",
-                            hdr, x.get("answer", ""), x.get("refused", ""), x.get("keyword_pass", ""),
+                            hdr, r.get("rewrite", ""), x.get("answer", ""), x.get("refused", ""), x.get("keyword_pass", ""),
                             x.get("context_hit", ""), x.get("correct", ""), x.get("retrieval_ms", ""), x.get("generation_ms", "")])
 
     Path(f"{base}.json").write_text(
