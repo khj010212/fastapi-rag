@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.env
+chroma_db*/
+temp-fastapi/
+data/raw/*
+!data/raw/.gitkeep
+# 평가 결과: 요약(.md)만 올리고 질문별 원본은 제외
+eval/results/*.csv
+eval/results/*.json
